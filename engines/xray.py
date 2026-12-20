@@ -85,23 +85,33 @@ def add(text):
         n += Server.objects.get_or_create(link=line, defaults={"name": name[:200], "host": host, "port": port, "sub": source})[1]
     return n
 
-def score(host, port, tries=5):
+def score(host, port, tries=3):
     """TCP connect latency, jitter and failure rate. Lower is better; None means dead."""
     times = []
     for _ in range(tries):
         t = time.monotonic()
         try:
-            socket.create_connection((host, port), 2).close()
+            socket.create_connection((host, port), 1.5).close()
             times.append((time.monotonic() - t) * 1000)
         except OSError:
-            pass
+            if not times: return None  # the first attempt failed: dead, do not wait for the rest
     if not times: return None
     return round(statistics.median(times) + 2 * statistics.pstdev(times) + 1000 * (1 - len(times) / tries), 1)
 
-def test_all():
+tested_at = 0
+
+def test_all(max_age=0):
+    """Score all servers at the same time. With max_age, recent results are reused."""
+    global tested_at
+    from concurrent.futures import ThreadPoolExecutor
     from panel.models import Server
-    for r in Server.objects.all():
-        Server.objects.filter(id=r.id).update(score=score(r.host, r.port))
+    if max_age and time.time() - tested_at < max_age: return
+    rows = list(Server.objects.all())
+    with ThreadPoolExecutor(max_workers=64) as pool:
+        results = list(pool.map(lambda r: score(r.host, r.port), rows))
+    for r, value in zip(rows, results):
+        Server.objects.filter(id=r.id).update(score=value)
+    tested_at = time.time()
 
 def stop():
     global proc, active
@@ -111,16 +121,31 @@ def stop():
     if proc: proc.terminate(); proc.wait(5)
     proc = active = None
 
+def hops(ids):
+    """Outbounds for a chain: each hop is dialed through the previous one, the last is the exit."""
+    from panel.models import Server
+    out = []
+    for k, sid in enumerate(ids):
+        row = Server.objects.filter(id=sid).first()
+        if not row: raise ValueError("server not found")
+        ob = parse(row.link)[3]
+        ob["tag"] = "proxy" if k == len(ids) - 1 else f"hop{k}"
+        if k: ob.setdefault("streamSettings", {}).setdefault("sockopt", {})["dialerProxy"] = f"hop{k - 1}"
+        out.append(ob)
+    return out
+
 def connect(sid, lan_user="", lan_pass=""):
     global proc, active
     from panel.models import Server
+    ids = sid if isinstance(sid, list) else [sid]
+    sid = ids[-1]
     row = Server.objects.filter(id=sid).first()
     if not row: raise ValueError("server not found")
     if not XRAY.exists(): raise ValueError("install Xray first")
     lan = bool(lan_user and len(lan_pass) >= 8)
     listen = "0.0.0.0" if lan else "127.0.0.1"
     auth = {"accounts": [{"user": lan_user, "pass": lan_pass}]} if lan else {}
-    cfg = {"log": {"loglevel": "warning"}, "outbounds": [parse(row.link)[3]], "inbounds": [
+    cfg = {"log": {"loglevel": "warning"}, "outbounds": hops(ids), "inbounds": [
         {"listen": listen, "port": SOCKS, "protocol": "socks", "settings": {"udp": True, **auth, **({"auth": "password"} if lan else {})}},
         {"listen": listen, "port": HTTP, "protocol": "http", "settings": auth}]}
     routed(cfg)
@@ -229,14 +254,14 @@ def verify():
     """Real request through the tunnel; delay in ms, or None when no traffic passes."""
     opener = build_opener(ProxyHandler({"https": f"http://127.0.0.1:{HTTP}"}))
     t = time.monotonic()
-    try: opener.open("https://www.gstatic.com/generate_204", timeout=8).close()
+    try: opener.open("https://www.gstatic.com/generate_204", timeout=6).close()
     except Exception: return None
     return round((time.monotonic() - t) * 1000)
 
 def smart():
     """Try servers in score order and keep the first that really passes traffic."""
     from panel.models import Server
-    test_all()
+    test_all(max_age=300)
     for s in Server.objects.exclude(score=None).order_by("score")[:8]:
         try:
             connect(s.id)
@@ -278,3 +303,38 @@ def rollback():
     backup = HOME / "xray.previous"
     if not backup.exists(): raise ValueError("no previous version")
     backup.replace(XRAY)
+
+chain_state = {"running": False, "log": []}
+
+def chain_auto(minutes):
+    """Try single servers, then entry+exit pairs (entry = local SOCKS engine), until real traffic passes."""
+    from panel.models import Server
+    deadline, log = time.time() + min(max(int(minutes), 1), 5) * 60, chain_state["log"]
+    chain_state.update(running=True, log=log)
+    log.clear()
+    try:
+        test_all()
+        live = list(Server.objects.exclude(score=None).order_by("score"))
+        entries = [s for s in live if s.link.startswith(("socks://", "socks5://"))]
+        exits = [s for s in live if s not in entries][:10]
+        tries = [[s] for s in live] + [[e, x] for e in entries for x in exits]
+        for chain in tries:
+            if time.time() > deadline: break
+            label = " > ".join(s.name[:30] for s in chain)
+            try:
+                connect([s.id for s in chain])
+                ms = verify()
+            except Exception:
+                ms = None
+            log.append(f"{'OK ' if ms is not None else 'no '} {label}")
+            if ms is not None:
+                log.append(f"connected through: {label}")
+                return
+        stop()
+        log.append("no working chain found in the time limit")
+    finally:
+        chain_state["running"] = False
+
+def chain_auto_async(minutes):
+    if chain_state["running"]: raise ValueError("a chain search is already running")
+    threading.Thread(target=chain_auto, args=(minutes,), daemon=True).start()
