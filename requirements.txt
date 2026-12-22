@@ -1,0 +1,7 @@
+django>=4.2,<6
+segno
+cryptography>=42
+h2>=4.1
+brotli
+zstandard
+certifi
