@@ -24,7 +24,7 @@ def config(ids):
         "policy": {"levels": {"0": {"statsUserUplink": True, "statsUserDownlink": True}}},
         "inbounds": [{"listen": "0.0.0.0", "port": PORT, "protocol": "vless",
             "settings": {"decryption": "none", "clients": [{"id": i, "email": i} for i in ids]}}],
-        "outbounds": [{"protocol": "socks", "settings": {"servers": [{"address": "127.0.0.1", "port": core.SOCKS}]}}]}
+        "outbounds": [{"protocol": "socks", "settings": {"address": "127.0.0.1", "port": core.SOCKS}}]}
 
 def add(name, gb, days):
     from panel.models import Device

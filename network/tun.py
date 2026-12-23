@@ -16,7 +16,7 @@ def config(domains):
     return {"log": {"loglevel": "warning"}, "dns": {"servers": servers},
         "inbounds": [{"tag": "tun", "port": 0, "protocol": "tun", "settings": {"name": DEV, "MTU": 1500},
             "sniffing": {"enabled": True, "destOverride": ["http", "tls", "quic"]}}],
-        "outbounds": [{"tag": "up", "protocol": "socks", "settings": {"servers": [{"address": "127.0.0.1", "port": core.SOCKS}]}},
+        "outbounds": [{"tag": "up", "protocol": "socks", "settings": {"address": "127.0.0.1", "port": core.SOCKS}},
             {"tag": "dns-out", "protocol": "dns"}],
         "routing": {"rules": [{"type": "field", "inboundTag": ["tun"], "port": "53", "outboundTag": "dns-out"}]}}
 

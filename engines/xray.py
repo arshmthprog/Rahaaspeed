@@ -24,7 +24,7 @@ def parse(link):
         j = json.loads(b64(link[8:]))
         name, host, port = j.get("ps", ""), j["add"], int(j["port"])
         q = {"type": j.get("net", "tcp"), "security": j.get("tls", ""), "path": j.get("path", ""), "host": j.get("host", ""), "sni": j.get("sni", "")}
-        settings = {"vnext": [{"address": host, "port": port, "users": [{"id": j["id"], "security": j.get("scy", "auto")}]}]}
+        settings = {"address": host, "port": port, "id": j["id"], "security": j.get("scy", "auto")}
         proto = "vmess"
     else:
         if scheme == "ss" and "@" not in link:
@@ -35,22 +35,22 @@ def parse(link):
         name, host, port, user = unquote(u.fragment), u.hostname, u.port, unquote(u.username or "")
         if scheme == "vless":
             proto = "vless"
-            settings = {"vnext": [{"address": host, "port": port, "users": [{"id": user, "encryption": q.get("encryption", "none"), "flow": q.get("flow", "")}]}]}
+            settings = {"address": host, "port": port, "id": user, "encryption": q.get("encryption", "none")}
+            if q.get("flow"): settings["flow"] = q["flow"]
         elif scheme == "trojan":
             proto = "trojan"
             q.setdefault("security", "tls")
-            settings = {"servers": [{"address": host, "port": port, "password": user}]}
+            settings = {"address": host, "port": port, "password": user}
         elif scheme == "ss":
             proto = "shadowsocks"
             if "plugin" in q: raise ValueError("ss plugins are not supported")
             method, pw = (user, unquote(u.password)) if u.password else b64(user).split(":", 1)
-            settings = {"servers": [{"address": host, "port": port, "method": method, "password": pw}]}
+            settings = {"address": host, "port": port, "method": method, "password": pw}
         else:
             if scheme not in ("socks", "socks5"): raise ValueError("unsupported link")
             proto = "socks"
-            server = {"address": host, "port": port}
-            if u.password: server["users"] = [{"user": user, "pass": unquote(u.password)}]
-            settings = {"servers": [server]}
+            settings = {"address": host, "port": port}
+            if u.password: settings.update(user=user, **{"pass": unquote(u.password)})
     if not host or not port: raise ValueError("missing host or port")
     net, sec = q.get("type", "tcp"), q.get("security") or "none"
     if net not in ("tcp", "ws", "grpc", "xhttp", "httpupgrade"): raise ValueError("unsupported transport: " + net)
@@ -262,14 +262,16 @@ def smart():
     """Try servers in score order and keep the first that really passes traffic."""
     from panel.models import Server
     test_all(max_age=300)
+    reasons = []
     for s in Server.objects.exclude(score=None).order_by("score")[:8]:
         try:
             connect(s.id)
             if verify() is not None: return
-        except Exception:
-            continue
+            reasons.append("no traffic")
+        except Exception as e:
+            reasons.append(str(e)[:80] or type(e).__name__)
     stop()
-    raise ValueError("no server passed a real traffic test")
+    raise ValueError("no server passed a real traffic test" + (f" ({reasons[-1]})" if reasons else " (no reachable server)"))
 
 progress = {"percent": None, "error": ""}
 

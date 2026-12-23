@@ -16,7 +16,7 @@ def build(c, listen):
     return {"log": {"loglevel": "warning"},
         "inbounds": [{"listen": listen, "port": c["port"], "protocol": "socks",
             "settings": {"auth": "password", "udp": False, "accounts": [{"user": "raha", "pass": c["password"]}]}}],
-        "outbounds": [{"tag": "up", "protocol": "socks", "settings": {"servers": [{"address": "127.0.0.1", "port": xray.SOCKS}]}},
+        "outbounds": [{"tag": "up", "protocol": "socks", "settings": {"address": "127.0.0.1", "port": xray.SOCKS}},
             {"tag": "block", "protocol": "blackhole"}],
         "routing": {"rules": [
             {"type": "field", "ip": ["127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"], "outboundTag": "block"},
