@@ -4,7 +4,7 @@ from django.http import HttpResponseForbidden, HttpResponseRedirect, JsonRespons
 from django.shortcuts import render, redirect
 from engines import xray, importer, manager, discover, offline, aras
 from collector import collect, codec
-from network import bridge, netmap, share, downloads, monitor, tgproxy
+from network import bridge, netmap, share, downloads, monitor, tgproxy, updater
 from .models import Source, Setting, Event, Server, Subscription, Device, BlockedIP
 
 def act(p, files=None):
@@ -41,6 +41,14 @@ def act(p, files=None):
             xray.stop()
             raise ValueError("this chain passes no traffic")
     elif a == "chain_auto": xray.chain_auto_async(p.get("minutes", 2))
+    elif a == "update_check":
+        info = updater.check(bool(xray.active), force=True)
+        raise ValueError(f"v{info['current']} → {info['tag']}" if info["new"] else f"up to date (v{info['current']})")
+    elif a == "update_install":
+        info = updater.check(bool(xray.active))
+        if not info["new"]: raise ValueError("already up to date")
+        done = bridge.call("update", {"tag": info["tag"], "proxy": bool(xray.active)})
+        raise ValueError(f"updated to v{done}: restart RahaSpeed to use it")
     elif a == "phone": discover.connect_phone()
     elif a == "updates": raise ValueError(manager.check_updates())
     elif a == "source_add":
@@ -192,6 +200,6 @@ def index(request, page="index"):
         try: links = bridge.call("links")
         except Exception: pass
         for x in links: x["on"] = x["dev"] in downloads.interfaces
-    return render(request, f"panel/{page}.html", {"tun_on": bridge.tun_on, "tun_strict": bridge.tun_strict, "aras": aras.settings(), "tg": tgproxy.status() if page == "share" else None, "staged": offline.staged, "sources": Source.objects.all(), "engines": manager.status() if page == "settings" else [], "collected": [s for s in servers if s.sub.startswith(("telegram:", "bale:"))], "events": Event.objects.order_by("-id")[:12], "links": links, "servers": servers, "subs": subs, "users": users, "devices": found,
+    return render(request, f"panel/{page}.html", {"version": updater.current(), "tun_on": bridge.tun_on, "tun_strict": bridge.tun_strict, "aras": aras.settings(), "tg": tgproxy.status() if page == "share" else None, "staged": offline.staged, "sources": Source.objects.all(), "engines": manager.status() if page == "settings" else [], "collected": [s for s in servers if s.sub.startswith(("telegram:", "bale:"))], "events": Event.objects.order_by("-id")[:12], "links": links, "servers": servers, "subs": subs, "users": users, "devices": found,
         "map": netmap.svg(found, current), "split": xray.split(), "active": xray.active, "mode": xray.mode,
         "installed": xray.XRAY.exists(), "gateway_ip": bridge.gateway_ip, "error": error})

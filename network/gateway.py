@@ -54,7 +54,7 @@ CONFIG = {
         "sniffing": {"enabled": True, "destOverride": ["http", "tls", "quic"]},
         "streamSettings": {"sockopt": {"tproxy": "tproxy"}}}],
     "outbounds": [
-        {"tag": "up", "protocol": "socks", "settings": {"servers": [{"address": "127.0.0.1", "port": core.SOCKS}]}},
+        {"tag": "up", "protocol": "socks", "settings": {"address": "127.0.0.1", "port": core.SOCKS}},
         {"tag": "dns-out", "protocol": "dns"}],
     "routing": {"rules": [{"type": "field", "inboundTag": ["gw"], "port": "53", "outboundTag": "dns-out"}]},
 }
@@ -82,6 +82,10 @@ def serve(conn):
         try: cmd, arg = conn.recv()
         except EOFError: break
         try:
+            if cmd == "update":
+                from network import updater
+                conn.send((True, updater.install(arg["tag"], arg["proxy"])))
+                continue
             if cmd in ("tun", "tun_off"):
                 from network import tun
                 tun.on(arg) if cmd == "tun" else tun.off()

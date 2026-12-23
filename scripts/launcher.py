@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """sudo rahaaspeed: fork the root helper, drop privileges, serve the panel."""
-VERSION = "1.0.0"
+from pathlib import Path as _P
+VERSION = (_P(__file__).resolve().parent.parent / "VERSION").read_text().strip()
 import grp, os, pwd, secrets, sys, threading, webbrowser
 from pathlib import Path
 from wsgiref.simple_server import make_server
