@@ -46,6 +46,13 @@ def parse(link):
             if "plugin" in q: raise ValueError("ss plugins are not supported")
             method, pw = (user, unquote(u.password)) if u.password else b64(user).split(":", 1)
             settings = {"address": host, "port": port, "method": method, "password": pw}
+        elif scheme in ("wireguard", "wg"):
+            proto = "wireguard"
+            if not q.get("publickey") or not q.get("address"): raise ValueError("wireguard link needs publickey and address")
+            peer = {"publicKey": q["publickey"], "endpoint": f"[{host}]:{port}" if ":" in host else f"{host}:{port}", "allowedIPs": ["0.0.0.0/0", "::/0"]}
+            if q.get("presharedkey"): peer["preSharedKey"] = q["presharedkey"]
+            settings = {"secretKey": user, "address": q["address"].split(","), "peers": [peer], "mtu": min(max(int(q.get("mtu") or 1280), 1280), 1500)}
+            if q.get("reserved"): settings["reserved"] = [int(x) for x in q["reserved"].split(",")][:3]
         else:
             if scheme not in ("socks", "socks5"): raise ValueError("unsupported link")
             proto = "socks"
@@ -65,7 +72,9 @@ def parse(link):
         st["tcpSettings"] = {"header": {"type": "http", "request": {"path": [q.get("path") or "/"], "headers": {"Host": [q.get("host") or host]}}}}
     if q.get("alpn") and sec == "tls": st["tlsSettings"]["alpn"] = q["alpn"].split(",")
     if net == "grpc": st["grpcSettings"] = {"serviceName": q.get("serviceName") or q.get("path", "")}
-    return name or host, host, port, {"tag": "proxy", "protocol": proto, "settings": settings, "streamSettings": st}
+    outbound = {"tag": "proxy", "protocol": proto, "settings": settings, "streamSettings": st}
+    if proto == "wireguard": del outbound["streamSettings"]  # UDP; no transport options
+    return name or host, host, port, outbound
 
 def add(text):
     text, source, n = text.strip(), "", 0
@@ -108,7 +117,7 @@ def test_all(max_age=0):
     if max_age and time.time() - tested_at < max_age: return
     rows = list(Server.objects.all())
     with ThreadPoolExecutor(max_workers=64) as pool:
-        results = list(pool.map(lambda r: score(r.host, r.port), rows))
+        results = list(pool.map(lambda r: 500.0 if r.link.startswith(("wireguard://", "wg://")) else score(r.host, r.port), rows))  # UDP cannot be probed with TCP
     for r, value in zip(rows, results):
         Server.objects.filter(id=r.id).update(score=value)
     tested_at = time.time()
@@ -129,6 +138,7 @@ def hops(ids):
         row = Server.objects.filter(id=sid).first()
         if not row: raise ValueError("server not found")
         ob = parse(row.link)[3]
+        if k and ob["protocol"] == "wireguard": raise ValueError("WireGuard can only be the first hop")
         ob["tag"] = "proxy" if k == len(ids) - 1 else f"hop{k}"
         if k: ob.setdefault("streamSettings", {}).setdefault("sockopt", {})["dialerProxy"] = f"hop{k - 1}"
         out.append(ob)

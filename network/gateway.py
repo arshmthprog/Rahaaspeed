@@ -86,6 +86,11 @@ def serve(conn):
                 from network import updater
                 conn.send((True, updater.install(arg["tag"], arg["proxy"])))
                 continue
+            if cmd in ("zapret_install", "zapret_on", "zapret_off"):
+                from network import zapretd
+                result = zapretd.install(arg) if cmd == "zapret_install" else zapretd.on(arg) if cmd == "zapret_on" else zapretd.off()
+                conn.send((True, result or ""))
+                continue
             if cmd in ("tun", "tun_off"):
                 from network import tun
                 tun.on(arg) if cmd == "tun" else tun.off()
@@ -107,5 +112,6 @@ def serve(conn):
         except Exception as e:
             conn.send((False, str(e)[:200]))
     if proc: proc.terminate()
-    from network import tun
+    from network import tun, zapretd
     tun.close()
+    zapretd.off()
