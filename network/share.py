@@ -42,7 +42,7 @@ def qr(u):
 
 def qr_text(text):
     import segno
-    return segno.make(text).svg_inline(scale=4, border=3, light="#fff")
+    return segno.make(text, micro=False).svg_inline(scale=1, border=3, light="#fff", omitsize=True)
 
 def count():
     if not proc: return
