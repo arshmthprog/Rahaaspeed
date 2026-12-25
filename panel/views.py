@@ -5,6 +5,7 @@ from django.shortcuts import render, redirect
 from engines import xray, importer, manager, discover, offline, aras
 from collector import collect, codec
 from network import bridge, netmap, share, downloads, monitor, tgproxy, updater
+from engines import zapret
 from .models import Source, Setting, Event, Server, Subscription, Device, BlockedIP
 
 def act(p, files=None):
@@ -49,21 +50,27 @@ def act(p, files=None):
         if not info["new"]: raise ValueError("already up to date")
         done = bridge.call("update", {"tag": info["tag"], "proxy": bool(xray.active)})
         raise ValueError(f"updated to v{done}: restart RahaSpeed to use it")
+    elif a == "zapret_install": raise ValueError("zapret " + bridge.call("zapret_install", bool(xray.active)) + " installed")
+    elif a == "zapret_auto": zapret.auto_async()
+    elif a == "zapret_on":
+        if p.get("preset") not in zapret.PRESETS: raise ValueError("unknown preset")
+        bridge.call("zapret_on", p["preset"]); zapret.state["active"] = p["preset"]
+    elif a == "zapret_off":
+        bridge.call("zapret_off"); zapret.state["active"] = ""
     elif a == "phone": discover.connect_phone()
     elif a == "updates": raise ValueError(manager.check_updates())
     elif a == "source_add":
         link = p["link"].strip()[:200]
-        Source.objects.get_or_create(link=link, defaults={"kind": "bale" if "ble.ir" in link else "telegram"})
+        Source.objects.get_or_create(link=link, defaults={"kind": "telegram"})
     elif a == "source_run":
         for s in Source.objects.filter(enabled=True): collect.run(s, p.get("passphrase", ""))
     elif a == "source_toggle":
         s = Source.objects.get(id=p["id"]); s.enabled = not s.enabled; s.save()
     elif a == "source_delete": Source.objects.filter(id=p["id"]).delete()
-    elif a == "bale_token": Setting.objects.update_or_create(key="bale_token", defaults={"value": p["token"].strip()})
     elif a == "encode": raise ValueError(codec.encode(p["url"].strip(), p["passphrase"], p["days"]))
     elif a == "prune":
         xray.test_all()
-        Server.objects.filter(score=None, sub__in=[s.sub for s in Server.objects.all() if s.sub.startswith(("telegram:", "bale:"))]).exclude(id=xray.active).delete()
+        Server.objects.filter(score=None, sub__in=[s.sub for s in Server.objects.all() if s.sub.startswith("telegram:")]).exclude(id=xray.active).delete()
     elif a == "rollback":
         if bridge.gateway_ip: raise ValueError("turn the gateway off first")
         xray.stop(); share.shutdown(); xray.rollback()
@@ -131,7 +138,7 @@ def allowed(request):
 
 def stats(request):
     if not allowed(request): return HttpResponseForbidden()
-    return JsonResponse({**xray.traffic(), **xray.progress, "chain": xray.chain_state})
+    return JsonResponse({**xray.traffic(), **xray.progress, "chain": xray.chain_state, "zapret": zapret.state})
 
 def ip(request):
     if not allowed(request): return HttpResponseForbidden()
@@ -200,6 +207,6 @@ def index(request, page="index"):
         try: links = bridge.call("links")
         except Exception: pass
         for x in links: x["on"] = x["dev"] in downloads.interfaces
-    return render(request, f"panel/{page}.html", {"version": updater.current(), "tun_on": bridge.tun_on, "tun_strict": bridge.tun_strict, "aras": aras.settings(), "tg": tgproxy.status() if page == "share" else None, "staged": offline.staged, "sources": Source.objects.all(), "engines": manager.status() if page == "settings" else [], "collected": [s for s in servers if s.sub.startswith(("telegram:", "bale:"))], "events": Event.objects.order_by("-id")[:12], "links": links, "servers": servers, "subs": subs, "users": users, "devices": found,
+    return render(request, f"panel/{page}.html", {"version": updater.current(), "presets": list(zapret.PRESETS), "zapret_active": zapret.state["active"], "tun_on": bridge.tun_on, "tun_strict": bridge.tun_strict, "aras": aras.settings(), "tg": tgproxy.status() if page == "share" else None, "staged": offline.staged, "sources": Source.objects.all(), "engines": manager.status() if page == "settings" else [], "collected": [s for s in servers if s.sub.startswith("telegram:")], "events": Event.objects.order_by("-id")[:12], "links": links, "servers": servers, "subs": subs, "users": users, "devices": found,
         "map": netmap.svg(found, current), "split": xray.split(), "active": xray.active, "mode": xray.mode,
         "installed": xray.XRAY.exists(), "gateway_ip": bridge.gateway_ip, "error": error})
