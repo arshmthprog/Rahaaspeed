@@ -1,4 +1,4 @@
-"""Read the last 20 posts of a source and import configs. All post content is untrusted."""
+"""Read the last 20 posts of a Telegram channel and import configs. All post content is untrusted."""
 import html, ipaddress, json, re, socket
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen, build_opener, HTTPRedirectHandler
@@ -31,22 +31,6 @@ def posts(page):
     if not out: raise ValueError("no public posts: private, a group, or preview disabled")
     return out
 
-def bale(link):
-    """Official bot API: only chats where the user's own bot is a member or admin."""
-    token = Setting.objects.filter(key="bale_token").first()
-    if not token: raise ValueError("add your Bale bot token first")
-    try:
-        with urlopen(f"https://tapi.bale.ai/bot{token.value}/getUpdates", timeout=20) as r: updates = json.load(r)["result"]
-    except Exception:
-        raise ValueError("Bale API request failed; check the token")  # never echo the URL
-    name, out = link.rstrip("/").split("/")[-1].lstrip("@").lower(), []
-    for u in updates:
-        m = u.get("channel_post") or u.get("message") or {}
-        if str(m.get("chat", {}).get("username", "")).lower() == name:
-            out.append((str(m.get("date", "")), m.get("text") or m.get("caption") or ""))
-    if not out: raise ValueError("no posts received; add your bot to this chat as admin")
-    return out[-20:]
-
 def store(line, origin, date):
     try: name, host, port, outbound = xray.parse(line)
     except Exception: return 0
@@ -58,7 +42,8 @@ def store(line, origin, date):
 def run(source, passphrase=""):
     try:
         found = 0
-        items = (telegram if source.kind == "telegram" else bale)(source.link)
+        if source.kind != "telegram": raise ValueError("only Telegram sources are supported")
+        items = telegram(source.link)
         origin, fetched = f"{source.kind}:{source.link.rstrip('/').split('/')[-1]}", 0
         for date, text in items:
             for item in LINK.findall(text):
